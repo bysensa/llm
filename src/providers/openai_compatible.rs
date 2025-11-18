@@ -19,6 +19,7 @@ use either::*;
 use futures::{stream::Stream, StreamExt};
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::marker::PhantomData;
 
 /// Generic OpenAI-compatible provider
@@ -61,7 +62,7 @@ pub trait OpenAIProviderConfig: Send + Sync {
     /// Default model for the provider
     const DEFAULT_MODEL: &'static str;
     /// Chat completions endpoint path (usually "chat/completions")
-    const CHAT_ENDPOINT: &'static str = "chat/completions";
+    const CHAT_ENDPOINT: &'static str = "v1/chat/completions";
     /// Whether this provider supports reasoning effort
     const SUPPORTS_REASONING_EFFORT: bool = false;
     /// Whether this provider supports structured output
@@ -138,6 +139,22 @@ pub struct OpenAIChatRequest<'a> {
     pub parallel_tool_calls: Option<bool>,
     #[serde(flatten)]
     pub extra_body: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(untagged)]
+pub enum OpenAIChatResponseWrapper {
+    Custom { response: OpenAIChatResponse },
+    Original(OpenAIChatResponse),
+}
+
+impl OpenAIChatResponseWrapper {
+    pub fn response(self) -> OpenAIChatResponse {
+        match self {
+            OpenAIChatResponseWrapper::Original(res) => res,
+            OpenAIChatResponseWrapper::Custom { response } => response,
+        }
+    }
 }
 
 /// Generic OpenAI-compatible chat response
@@ -321,7 +338,7 @@ impl<T: OpenAIProviderConfig> OpenAICompatibleProvider<T> {
         }
         let extra_body = match extra_body {
             Some(serde_json::Value::Object(map)) => map,
-            _ => serde_json::Map::new(),    // Should we panic here?
+            _ => serde_json::Map::new(), // Should we panic here?
         };
         Self {
             api_key: api_key.into(),
@@ -447,6 +464,9 @@ impl<T: OpenAIProviderConfig> ChatProvider for OpenAICompatibleProvider<T> {
             .base_url
             .join(T::CHAT_ENDPOINT)
             .map_err(|e| LLMError::HttpError(e.to_string()))?;
+
+        dbg!(&self.base_url);
+        dbg!(&url);
         let mut request = self.client.post(url).bearer_auth(&self.api_key).json(&body);
         // Add custom headers if provider specifies them
         if let Some(headers) = T::custom_headers() {
@@ -473,10 +493,10 @@ impl<T: OpenAIProviderConfig> ChatProvider for OpenAICompatibleProvider<T> {
             });
         }
         let resp_text = response.text().await?;
-        let json_resp: Result<OpenAIChatResponse, serde_json::Error> =
+        let json_resp: Result<OpenAIChatResponseWrapper, serde_json::Error> =
             serde_json::from_str(&resp_text);
         match json_resp {
-            Ok(response) => Ok(Box::new(response)),
+            Ok(response) => Ok(Box::new(response.response())),
             Err(e) => Err(LLMError::ResponseFormatError {
                 message: format!("Failed to decode {} API response: {e}", T::PROVIDER_NAME),
                 raw_response: resp_text,

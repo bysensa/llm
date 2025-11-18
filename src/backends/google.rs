@@ -58,7 +58,7 @@ use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::{DateTime, Utc};
 use futures::{stream::Stream, StreamExt};
-use reqwest::Client;
+use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -87,6 +87,7 @@ pub struct Google {
     pub json_schema: Option<StructuredOutputFormat>,
     /// Available tools for function calling
     pub tools: Option<Vec<Tool>>,
+    pub base_url: Option<Url>,
     /// HTTP client for making API requests
     client: Client,
 }
@@ -495,7 +496,10 @@ impl Google {
         top_k: Option<u32>,
         json_schema: Option<StructuredOutputFormat>,
         tools: Option<Vec<Tool>>,
+        base_url: Option<String>,
     ) -> Self {
+        let parsed_base_url =
+            base_url.map(|url| Url::parse(&url).expect("Failed to parse base_url"));
         let mut builder = Client::builder();
         if let Some(sec) = timeout_seconds {
             builder = builder.timeout(std::time::Duration::from_secs(sec));
@@ -511,6 +515,7 @@ impl Google {
             top_k,
             json_schema,
             tools,
+            base_url: parsed_base_url,
             client: builder.build().expect("Failed to build reqwest Client"),
         }
     }
@@ -647,13 +652,23 @@ impl ChatProvider for Google {
             }
         }
 
-        let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
-            model = self.model,
-            key = self.api_key
-        );
+        let url = match &self.base_url {
+            Some(base) => base
+                .join(&format!("v1beta/models/{}:generateContent", self.model))
+                .map_err(|e| LLMError::HttpError(e.to_string()))?,
+            None => Url::parse(&format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+                self.model, self.api_key
+            ))
+            .expect("Failed to parse default Google URL"),
+        };
 
-        let mut request = self.client.post(&url).json(&req_body);
+        let mut request = self.client.post(url).json(&req_body);
+
+        if self.base_url.is_some() {
+            request = request.header("Authorization", format!("OAuth {}", self.api_key));
+        }
+
         if let Some(timeout) = self.timeout_seconds {
             request = request.timeout(std::time::Duration::from_secs(timeout));
         }
@@ -819,14 +834,22 @@ impl ChatProvider for Google {
             }
         }
 
-        let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
-            model = self.model,
-            key = self.api_key
+        let url = match &self.base_url {
+            Some(base) => base
+                .join(&format!("v1beta/models/{}:generateContent", self.model))
+                .map_err(|e| LLMError::HttpError(e.to_string()))?,
+            None => Url::parse(&format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+                self.model, self.api_key
+            ))
+            .expect("Failed to parse default Google URL"),
+        };
 
-        );
+        let mut request = self.client.post(url).json(&req_body);
 
-        let mut request = self.client.post(&url).json(&req_body);
+        if self.base_url.is_some() {
+            request = request.header("Authorization", format!("OAuth {}", self.api_key));
+        }
 
         if let Some(timeout) = self.timeout_seconds {
             request = request.timeout(std::time::Duration::from_secs(timeout));
@@ -963,13 +986,19 @@ impl ChatProvider for Google {
             generation_config,
             tools: None,
         };
-        let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse&key={key}",
-            model = self.model,
-            key = self.api_key
-        );
 
-        let mut request = self.client.post(&url).json(&req_body);
+        let url = match &self.base_url {
+            Some(base) => base
+                .join(&format!("v1beta/models/{}:streamGenerateContent?alt=sse", self.model))
+                .map_err(|e| LLMError::HttpError(e.to_string()))?,
+            None => Url::parse(&format!("https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse&key={}", self.model, self.api_key))
+                .expect("Failed to parse default Google URL"),
+        };
+
+        let mut request = self.client.post(url).json(&req_body);
+        if self.base_url.is_some() {
+            request = request.header("Authorization", format!("OAuth {}", self.api_key));
+        }
         if let Some(timeout) = self.timeout_seconds {
             request = request.timeout(std::time::Duration::from_secs(timeout));
         }
@@ -1027,14 +1056,20 @@ impl EmbeddingProvider for Google {
                 },
             };
 
-            let url = format!(
-                "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key={}",
-                self.api_key
-            );
+            let url = match &self.base_url {
+                Some(base) => base
+                    .join("v1beta/models/text-embedding-004:embedContent")
+                    .map_err(|e| LLMError::HttpError(e.to_string()))?,
+                None => Url::parse(&format!(
+                    "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key={}",
+                    self.api_key
+                ))
+                .expect("Failed to parse default Google URL"),
+            };
 
             let resp = self
                 .client
-                .post(&url)
+                .post(url)
                 .json(&req_body)
                 .send()
                 .await?
@@ -1226,12 +1261,18 @@ impl ModelsProvider for Google {
             return Err(LLMError::AuthError("Missing Google API key".to_string()));
         }
 
-        let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models?key={}",
-            self.api_key
-        );
+        let url = match &self.base_url {
+            Some(base) => base
+                .join("v1beta/models")
+                .map_err(|e| LLMError::HttpError(e.to_string()))?,
+            None => Url::parse(&format!(
+                "https://generativelanguage.googleapis.com/v1beta/models?key={}",
+                self.api_key
+            ))
+            .expect("Failed to parse default Google URL"),
+        };
 
-        let resp = self.client.get(&url).send().await?.error_for_status()?;
+        let resp = self.client.get(url).send().await?.error_for_status()?;
 
         let result: GoogleModelListResponse = resp.json().await?;
         Ok(Box::new(result))

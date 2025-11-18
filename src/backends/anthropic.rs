@@ -21,7 +21,7 @@ use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::{DateTime, Utc};
 use futures::stream::Stream;
-use reqwest::Client;
+use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -42,6 +42,7 @@ pub struct Anthropic {
     pub tool_choice: Option<ToolChoice>,
     pub reasoning: bool,
     pub thinking_budget_tokens: Option<u32>,
+    pub base_url: Option<Url>,
     client: Client,
 }
 
@@ -307,11 +308,16 @@ impl Anthropic {
         tool_choice: Option<ToolChoice>,
         reasoning: Option<bool>,
         thinking_budget_tokens: Option<u32>,
+        base_url: Option<String>,
     ) -> Self {
         let mut builder = Client::builder();
         if let Some(sec) = timeout_seconds {
             builder = builder.timeout(std::time::Duration::from_secs(sec));
         }
+
+        let parsed_base_url =
+            base_url.map(|url| Url::parse(&url).expect("Failed to parse base_url"));
+
         Self {
             api_key: api_key.into(),
             model: model.unwrap_or_else(|| "claude-3-sonnet-20240229".to_string()),
@@ -323,6 +329,7 @@ impl Anthropic {
             top_k,
             tools,
             tool_choice,
+            base_url: parsed_base_url,
             reasoning: reasoning.unwrap_or(false),
             thinking_budget_tokens,
             client: builder.build().expect("Failed to build reqwest Client"),
@@ -506,9 +513,17 @@ impl ChatProvider for Anthropic {
             thinking,
         };
 
+        let url = match &self.base_url {
+            Some(base) => base
+                .join("v1/messages")
+                .map_err(|e| LLMError::HttpError(e.to_string()))?,
+            None => Url::parse("https://api.anthropic.com/v1/messages")
+                .expect("Failed to parse default Anthropic URL"),
+        };
+
         let mut request = self
             .client
-            .post("https://api.anthropic.com/v1/messages")
+            .post(url)
             .header("x-api-key", &self.api_key)
             .header("Content-Type", "application/json")
             .header("anthropic-version", "2023-06-01")
@@ -633,9 +648,17 @@ impl ChatProvider for Anthropic {
             thinking: None,
         };
 
+        let url = match &self.base_url {
+            Some(base) => base
+                .join("v1/messages")
+                .map_err(|e| LLMError::HttpError(e.to_string()))?,
+            None => Url::parse("https://api.anthropic.com/v1/messages")
+                .expect("Failed to parse default Anthropic URL"),
+        };
+
         let mut request = self
             .client
-            .post("https://api.anthropic.com/v1/messages")
+            .post(url)
             .header("x-api-key", &self.api_key)
             .header("Content-Type", "application/json")
             .header("anthropic-version", "2023-06-01")
@@ -742,9 +765,17 @@ impl ModelsProvider for Anthropic {
         &self,
         _request: Option<&ModelListRequest>,
     ) -> Result<Box<dyn ModelListResponse>, LLMError> {
+        let url = match &self.base_url {
+            Some(base) => base
+                .join("v1/models")
+                .map_err(|e| LLMError::HttpError(e.to_string()))?,
+            None => Url::parse("https://api.anthropic.com/v1/models")
+                .expect("Failed to parse default Anthropic URL"),
+        };
+
         let resp = self
             .client
-            .get("https://api.anthropic.com/v1/models")
+            .get(url)
             .header("x-api-key", &self.api_key)
             .header("Content-Type", "application/json")
             .header("anthropic-version", "2023-06-01")

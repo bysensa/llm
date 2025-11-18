@@ -5,8 +5,8 @@
 use crate::builder::LLMBackend;
 use crate::chat::Usage;
 use crate::providers::openai_compatible::{
-    create_sse_stream, OpenAIChatMessage, OpenAIChatResponse, OpenAICompatibleProvider,
-    OpenAIProviderConfig, OpenAIResponseFormat, OpenAIStreamOptions,
+    create_sse_stream, OpenAIChatMessage, OpenAIChatResponse, OpenAIChatResponseWrapper,
+    OpenAICompatibleProvider, OpenAIProviderConfig, OpenAIResponseFormat, OpenAIStreamOptions,
 };
 use crate::{
     chat::{
@@ -31,7 +31,7 @@ struct OpenAIConfig;
 
 impl OpenAIProviderConfig for OpenAIConfig {
     const PROVIDER_NAME: &'static str = "OpenAI";
-    const DEFAULT_BASE_URL: &'static str = "https://api.openai.com/v1/";
+    const DEFAULT_BASE_URL: &'static str = "https://api.openai.com";
     const DEFAULT_MODEL: &'static str = "gpt-4.1-nano";
     const SUPPORTS_REASONING_EFFORT: bool = true;
     const SUPPORTS_STRUCTURED_OUTPUT: bool = true;
@@ -332,8 +332,10 @@ impl ChatProvider for OpenAI {
         let url = self
             .provider
             .base_url
-            .join("chat/completions")
+            .join("v1/chat/completions")
             .map_err(|e| LLMError::HttpError(e.to_string()))?;
+
+        dbg!(&url);
         let mut request = self
             .provider
             .client
@@ -358,12 +360,12 @@ impl ChatProvider for OpenAI {
                 raw_response: error_text,
             });
         }
-        // Parse the successful response
+        // Parse the successful responses
         let resp_text = response.text().await?;
-        let json_resp: Result<OpenAIChatResponse, serde_json::Error> =
+        let json_resp: Result<OpenAIChatResponseWrapper, serde_json::Error> =
             serde_json::from_str(&resp_text);
         match json_resp {
-            Ok(response) => Ok(Box::new(response)),
+            Ok(response) => Ok(Box::new(response.response())),
             Err(e) => Err(LLMError::ResponseFormatError {
                 message: format!("Failed to decode OpenAI API response: {e}"),
                 raw_response: resp_text,
@@ -467,8 +469,10 @@ impl ChatProvider for OpenAI {
         let url = self
             .provider
             .base_url
-            .join("chat/completions")
+            .join("v1/chat/completions")
             .map_err(|e| LLMError::HttpError(e.to_string()))?;
+
+        dbg!(&url);
         let mut request = self
             .provider
             .client
@@ -514,8 +518,10 @@ impl SpeechToTextProvider for OpenAI {
     async fn transcribe_file(&self, file_path: &str) -> Result<String, LLMError> {
         let url = self
             .base_url()
-            .join("audio/transcriptions")
+            .join("v1/audio/transcriptions")
             .map_err(|e| LLMError::HttpError(e.to_string()))?;
+
+        dbg!(&url);
 
         let form = reqwest::multipart::Form::new()
             .text("model", self.model().to_string())
@@ -562,8 +568,10 @@ impl EmbeddingProvider for OpenAI {
 
         let url = self
             .base_url()
-            .join("embeddings")
+            .join("v1/embeddings")
             .map_err(|e| LLMError::HttpError(e.to_string()))?;
+
+        dbg!(&url);
 
         let resp = self
             .client()
@@ -588,8 +596,10 @@ impl ModelsProvider for OpenAI {
     ) -> Result<Box<dyn ModelListResponse>, LLMError> {
         let url = self
             .base_url()
-            .join("models")
+            .join("v1/models")
             .map_err(|e| LLMError::HttpError(e.to_string()))?;
+
+        dbg!(&url);
 
         let resp = self
             .client()
@@ -671,8 +681,10 @@ impl OpenAI {
         let url = self
             .provider
             .base_url
-            .join("responses") // Use responses endpoint for hosted tools
+            .join("v1/responses") // Use responses endpoint for hosted tools
             .map_err(|e| LLMError::HttpError(e.to_string()))?;
+
+        dbg!(&url);
 
         let mut request = self
             .provider

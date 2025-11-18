@@ -16,7 +16,7 @@ use crate::{
     LLMProvider,
 };
 use async_trait::async_trait;
-use reqwest::Client;
+use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 
 use crate::ToolCall;
@@ -28,6 +28,7 @@ pub struct DeepSeek {
     pub temperature: Option<f32>,
     pub system: Option<String>,
     pub timeout_seconds: Option<u64>,
+    pub base_url: Option<Url>,
     client: Client,
 }
 
@@ -90,7 +91,10 @@ impl DeepSeek {
         temperature: Option<f32>,
         timeout_seconds: Option<u64>,
         system: Option<String>,
+        base_url: Option<String>,
     ) -> Self {
+        let parsed_base_url =
+            base_url.map(|url| Url::parse(&url).expect("Failed to parse base_url"));
         let mut builder = Client::builder();
         if let Some(sec) = timeout_seconds {
             builder = builder.timeout(std::time::Duration::from_secs(sec));
@@ -102,6 +106,7 @@ impl DeepSeek {
             temperature,
             system,
             timeout_seconds,
+            base_url: parsed_base_url,
             client: builder.build().expect("Failed to build reqwest Client"),
         }
     }
@@ -157,11 +162,15 @@ impl ChatProvider for DeepSeek {
             }
         }
 
-        let mut request = self
-            .client
-            .post("https://api.deepseek.com/v1/chat/completions")
-            .bearer_auth(&self.api_key)
-            .json(&body);
+        let url = match &self.base_url {
+            Some(base) => base
+                .join("v1/chat/completions")
+                .map_err(|e| LLMError::HttpError(e.to_string()))?,
+            None => Url::parse("https://api.deepseek.com/v1/chat/completions")
+                .expect("Failed to parse default DeepSeek URL"),
+        };
+
+        let mut request = self.client.post(url).bearer_auth(&self.api_key).json(&body);
 
         if let Some(timeout) = self.timeout_seconds {
             request = request.timeout(std::time::Duration::from_secs(timeout));
@@ -234,9 +243,17 @@ impl ModelsProvider for DeepSeek {
             return Err(LLMError::AuthError("Missing DeepSeek API key".to_string()));
         }
 
+        let url = match &self.base_url {
+            Some(base) => base
+                .join("v1/models")
+                .map_err(|e| LLMError::HttpError(e.to_string()))?,
+            None => Url::parse("https://api.deepseek.com/v1/models")
+                .expect("Failed to parse default DeepSeek URL"),
+        };
+
         let resp = self
             .client
-            .get("https://api.deepseek.com/v1/models")
+            .get(url)
             .bearer_auth(&self.api_key)
             .send()
             .await?

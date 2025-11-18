@@ -729,6 +729,7 @@ impl LLMBuilder {
                         self.tool_choice,
                         self.reasoning,
                         self.reasoning_budget_tokens,
+                        self.base_url,
                     );
                     Box::new(anthro)
                 }
@@ -777,6 +778,7 @@ impl LLMBuilder {
                         self.temperature,
                         self.timeout_seconds,
                         self.system,
+                        self.base_url,
                     );
                     Box::new(deepseek)
                 }
@@ -811,6 +813,7 @@ impl LLMBuilder {
                         self.xai_search_max_results,
                         self.xai_search_from_date,
                         self.xai_search_to_date,
+                        self.base_url,
                     );
                     Box::new(xai)
                 }
@@ -858,6 +861,7 @@ impl LLMBuilder {
                         self.top_k,
                         self.json_schema,
                         tools,
+                        self.base_url,
                     );
                     Box::new(google)
                 }

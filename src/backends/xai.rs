@@ -20,7 +20,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use futures::stream::Stream;
-use reqwest::Client;
+use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 
 /// Client for interacting with X.AI's API.
@@ -62,6 +62,7 @@ pub struct XAI {
     pub xai_search_from_date: Option<String>,
     /// XAI search to date
     pub xai_search_to_date: Option<String>,
+    pub base_url: Option<Url>,
     /// HTTP client for making API requests
     client: Client,
 }
@@ -273,7 +274,10 @@ impl XAI {
         xai_search_max_results: Option<u32>,
         xai_search_from_date: Option<String>,
         xai_search_to_date: Option<String>,
+        base_url: Option<String>,
     ) -> Self {
+        let parsed_base_url =
+            base_url.map(|url| Url::parse(&url).expect("Failed to parse base_url"));
         let mut builder = Client::builder();
         if let Some(sec) = timeout_seconds {
             builder = builder.timeout(std::time::Duration::from_secs(sec));
@@ -296,6 +300,7 @@ impl XAI {
             xai_search_max_results,
             xai_search_from_date,
             xai_search_to_date,
+            base_url: parsed_base_url,
             client: builder.build().expect("Failed to build reqwest Client"),
         }
     }
@@ -379,11 +384,15 @@ impl ChatProvider for XAI {
             }
         }
 
-        let mut request = self
-            .client
-            .post("https://api.x.ai/v1/chat/completions")
-            .bearer_auth(&self.api_key)
-            .json(&body);
+        let url = match &self.base_url {
+            Some(base) => base
+                .join("v1/chat/completions")
+                .map_err(|e| LLMError::HttpError(e.to_string()))?,
+            None => Url::parse("https://api.x.ai/v1/chat/completions")
+                .expect("Failed to parse default X.AI URL"),
+        };
+
+        let mut request = self.client.post(url).bearer_auth(&self.api_key).json(&body);
 
         if let Some(timeout) = self.timeout_seconds {
             request = request.timeout(std::time::Duration::from_secs(timeout));
@@ -469,11 +478,15 @@ impl ChatProvider for XAI {
             search_parameters: None,
         };
 
-        let mut request = self
-            .client
-            .post("https://api.x.ai/v1/chat/completions")
-            .bearer_auth(&self.api_key)
-            .json(&body);
+        let url = match &self.base_url {
+            Some(base) => base
+                .join("v1/chat/completions")
+                .map_err(|e| LLMError::HttpError(e.to_string()))?,
+            None => Url::parse("https://api.x.ai/v1/chat/completions")
+                .expect("Failed to parse default X.AI URL"),
+        };
+
+        let mut request = self.client.post(url).bearer_auth(&self.api_key).json(&body);
 
         if let Some(timeout) = self.timeout_seconds {
             request = request.timeout(std::time::Duration::from_secs(timeout));
@@ -536,9 +549,17 @@ impl EmbeddingProvider for XAI {
             dimensions: self.embedding_dimensions,
         };
 
+        let url = match &self.base_url {
+            Some(base) => base
+                .join("v1/embeddings")
+                .map_err(|e| LLMError::HttpError(e.to_string()))?,
+            None => Url::parse("https://api.x.ai/v1/embeddings")
+                .expect("Failed to parse default X.AI URL"),
+        };
+
         let resp = self
             .client
-            .post("https://api.x.ai/v1/embeddings")
+            .post(url)
             .bearer_auth(&self.api_key)
             .json(&body)
             .send()
@@ -574,10 +595,16 @@ impl ModelsProvider for XAI {
             return Err(LLMError::AuthError("Missing X.AI API key".to_string()));
         }
 
-        let mut request = self
-            .client
-            .get("https://api.x.ai/v1/models")
-            .bearer_auth(&self.api_key);
+        let url = match &self.base_url {
+            Some(base) => base
+                .join("v1/models")
+                .map_err(|e| LLMError::HttpError(e.to_string()))?,
+            None => {
+                Url::parse("https://api.x.ai/v1/models").expect("Failed to parse default X.AI URL")
+            }
+        };
+
+        let mut request = self.client.get(url).bearer_auth(&self.api_key);
 
         if let Some(timeout) = self.timeout_seconds {
             request = request.timeout(std::time::Duration::from_secs(timeout));

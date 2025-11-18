@@ -8,7 +8,7 @@ use crate::stt::SpeechToTextProvider;
 use crate::tts::TextToSpeechProvider;
 use crate::LLMProvider;
 use async_trait::async_trait;
-use reqwest::Client;
+use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -22,7 +22,7 @@ pub struct ElevenLabs {
     /// Model identifier for speech-to-text
     model_id: String,
     /// Base URL for API requests
-    base_url: String,
+    base_url: Url,
     /// Optional timeout duration in seconds
     timeout_seconds: Option<u64>,
     /// HTTP client for making requests
@@ -92,10 +92,11 @@ impl ElevenLabs {
         timeout_seconds: Option<u64>,
         voice: Option<String>,
     ) -> Self {
+        let parsed_base_url = Url::parse(&base_url).expect("Failed to parse base_url");
         Self {
             api_key,
             model_id,
-            base_url,
+            base_url: parsed_base_url,
             timeout_seconds,
             client: Client::new(),
             voice,
@@ -116,7 +117,10 @@ impl SpeechToTextProvider for ElevenLabs {
     /// * `Ok(String)` - Transcribed text
     /// * `Err(LLMError)` - Error if transcription fails
     async fn transcribe(&self, audio: Vec<u8>) -> Result<String, LLMError> {
-        let url = format!("{}/speech-to-text", self.base_url);
+        let url = self
+            .base_url
+            .join("speech-to-text")
+            .map_err(|e| LLMError::HttpError(e.to_string()))?;
         let part = reqwest::multipart::Part::bytes(audio).file_name("audio.wav");
         let form = reqwest::multipart::Form::new()
             .text("model_id", self.model_id.clone())
@@ -169,7 +173,10 @@ impl SpeechToTextProvider for ElevenLabs {
     /// * `Ok(String)` - Transcribed text
     /// * `Err(LLMError)` - Error if transcription fails
     async fn transcribe_file(&self, file_path: &str) -> Result<String, LLMError> {
-        let url = format!("{}/speech-to-text", self.base_url);
+        let url = self
+            .base_url
+            .join("speech-to-text")
+            .map_err(|e| LLMError::HttpError(e.to_string()))?;
         let form = reqwest::multipart::Form::new()
             .text("model_id", self.model_id.clone())
             .file("file", file_path)
@@ -276,13 +283,17 @@ impl TextToSpeechProvider for ElevenLabs {
     /// * `Ok(Vec<u8>)` - Audio data as bytes
     /// * `Err(LLMError)` - Error if conversion fails
     async fn speech(&self, text: &str) -> Result<Vec<u8>, LLMError> {
-        let url = format!(
-            "{}/text-to-speech/{}?output_format=mp3_44100_128",
-            self.base_url,
-            self.voice
-                .clone()
-                .unwrap_or("JBFqnCBsd6RMkjVDRZzb".to_string())
-        );
+        let voice_id = self
+            .voice
+            .clone()
+            .unwrap_or("JBFqnCBsd6RMkjVDRZzb".to_string());
+        let url = self
+            .base_url
+            .join(&format!(
+                "text-to-speech/{}?output_format=mp3_44100_128",
+                voice_id
+            ))
+            .map_err(|e| LLMError::HttpError(e.to_string()))?;
 
         let body = serde_json::json!({
             "text": text,

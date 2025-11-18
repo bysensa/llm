@@ -22,7 +22,7 @@ use async_trait::async_trait;
 use base64::{self, Engine};
 use chrono::{DateTime, Utc};
 use futures::Stream;
-use reqwest::Client;
+use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -30,7 +30,7 @@ use serde_json::Value;
 ///
 /// Provides methods for chat and completion requests using Ollama's models.
 pub struct Ollama {
-    pub base_url: String,
+    pub base_url: Url,
     pub api_key: Option<String>,
     pub model: String,
     pub max_tokens: Option<u32>,
@@ -317,12 +317,13 @@ impl Ollama {
         json_schema: Option<StructuredOutputFormat>,
         tools: Option<Vec<Tool>>,
     ) -> Self {
+        let parsed_base_url = Url::parse(&base_url.into()).expect("Failed to parse base_url");
         let mut builder = Client::builder();
         if let Some(sec) = timeout_seconds {
             builder = builder.timeout(std::time::Duration::from_secs(sec));
         }
         Self {
-            base_url: base_url.into(),
+            base_url: parsed_base_url,
             api_key,
             model: model.unwrap_or("llama3.1".to_string()),
             temperature,
@@ -390,10 +391,6 @@ impl ChatProvider for Ollama {
         messages: &[ChatMessage],
         tools: Option<&[Tool]>,
     ) -> Result<Box<dyn ChatResponse>, LLMError> {
-        if self.base_url.is_empty() {
-            return Err(LLMError::InvalidRequest("Missing base_url".to_string()));
-        }
-
         let req_body = self.make_chat_request(messages, tools, false);
 
         if log::log_enabled!(log::Level::Trace) {
@@ -402,9 +399,12 @@ impl ChatProvider for Ollama {
             }
         }
 
-        let url = format!("{}/api/chat", self.base_url);
+        let url = self
+            .base_url
+            .join("api/chat")
+            .map_err(|e| LLMError::HttpError(e.to_string()))?;
 
-        let mut request = self.client.post(&url).json(&req_body);
+        let mut request = self.client.post(url).json(&req_body);
 
         if let Some(timeout) = self.timeout_seconds {
             request = request.timeout(std::time::Duration::from_secs(timeout));
@@ -426,8 +426,11 @@ impl ChatProvider for Ollama {
     ) -> Result<Pin<Box<dyn Stream<Item = Result<String, LLMError>> + Send>>, LLMError> {
         let req_body = self.make_chat_request(messages, None, true);
 
-        let url = format!("{}/api/chat", self.base_url);
-        let mut request = self.client.post(&url).json(&req_body);
+        let url = self
+            .base_url
+            .join("api/chat")
+            .map_err(|e| LLMError::HttpError(e.to_string()))?;
+        let mut request = self.client.post(url).json(&req_body);
 
         if let Some(timeout) = self.timeout_seconds {
             request = request.timeout(std::time::Duration::from_secs(timeout));
@@ -454,10 +457,10 @@ impl CompletionProvider for Ollama {
     ///
     /// The completion response containing the generated text or an error
     async fn complete(&self, req: &CompletionRequest) -> Result<CompletionResponse, LLMError> {
-        if self.base_url.is_empty() {
-            return Err(LLMError::InvalidRequest("Missing base_url".to_string()));
-        }
-        let url = format!("{}/api/generate", self.base_url);
+        let url = self
+            .base_url
+            .join("api/generate")
+            .map_err(|e| LLMError::HttpError(e.to_string()))?;
 
         let req_body = OllamaGenerateRequest {
             model: self.model.clone(),
@@ -468,7 +471,7 @@ impl CompletionProvider for Ollama {
 
         let resp = self
             .client
-            .post(&url)
+            .post(url)
             .json(&req_body)
             .send()
             .await?
@@ -488,10 +491,10 @@ impl CompletionProvider for Ollama {
 #[async_trait]
 impl EmbeddingProvider for Ollama {
     async fn embed(&self, text: Vec<String>) -> Result<Vec<Vec<f32>>, LLMError> {
-        if self.base_url.is_empty() {
-            return Err(LLMError::InvalidRequest("Missing base_url".to_string()));
-        }
-        let url = format!("{}/api/embed", self.base_url);
+        let url = self
+            .base_url
+            .join("api/embed")
+            .map_err(|e| LLMError::HttpError(e.to_string()))?;
 
         let body = OllamaEmbeddingRequest {
             model: self.model.clone(),
@@ -500,7 +503,7 @@ impl EmbeddingProvider for Ollama {
 
         let resp = self
             .client
-            .post(&url)
+            .post(url)
             .json(&body)
             .send()
             .await?
@@ -582,13 +585,12 @@ impl ModelsProvider for Ollama {
         &self,
         _request: Option<&ModelListRequest>,
     ) -> Result<Box<dyn ModelListResponse>, LLMError> {
-        if self.base_url.is_empty() {
-            return Err(LLMError::InvalidRequest("Missing base_url".to_string()));
-        }
+        let url = self
+            .base_url
+            .join("api/tags")
+            .map_err(|e| LLMError::HttpError(e.to_string()))?;
 
-        let url = format!("{}/api/tags", self.base_url);
-
-        let mut request = self.client.get(&url);
+        let mut request = self.client.get(url);
 
         if let Some(timeout) = self.timeout_seconds {
             request = request.timeout(std::time::Duration::from_secs(timeout));
